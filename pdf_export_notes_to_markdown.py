@@ -5,18 +5,21 @@ import sys
 from pathlib import Path
 import shutil
 import fitz
+import pprint
+
+base_level = 1
 
 
 def is_cmd_installed(cmd: str):
     return True if shutil.which(cmd) else False
 
 
-def get_unique_path(path):
+def get_unique_path(path: Path):
     """
     如果文件已存在，则在文件名后添加 (n)
     例如: test.md -> test (1).md -> test (2).md
     """
-    path = Path(path)
+    # path = Path(path)
     if not path.exists():
         return path
 
@@ -34,34 +37,9 @@ def get_unique_path(path):
 
 
 # --------------------------------
-# 1. 构建 页 -> 章节 映射（内部使用）
+# 提取高亮文字
 # --------------------------------
-def build_page_chapter_map(doc):
-    toc = doc.get_toc()
-    page_map = {}
-    current_chapter = "未分类"
-
-    if not toc:
-        for p in range(1, doc.page_count + 1):
-            page_map[p] = current_chapter
-        return page_map
-
-    toc = sorted(toc, key=lambda x: x[2])
-    idx = 0
-
-    for page in range(1, doc.page_count + 1):
-        while idx < len(toc) and toc[idx][2] <= page:
-            current_chapter = toc[idx][1]
-            idx += 1
-        page_map[page] = current_chapter
-
-    return page_map
-
-
-# --------------------------------
-# 2. 提取高亮文字
-# --------------------------------
-def extract_highlight_text(page, annot):
+def extract_highlight_text(page: fitz.Page, annot: fitz.Annot):
     text = ""
     if not annot.vertices:
         return text
@@ -74,61 +52,89 @@ def extract_highlight_text(page, annot):
     return text.strip()
 
 
-def add_sharp_before_chapter(chapter: str, base_level: int = 1) -> str:
-    level = base_level + chapter.split()[0].count(".")
-    return f"{'#' * level} 📘 {chapter}"
+def get_page_tocs(tocs: list, page_idx: int) -> list[dict]:
+    """_summary_
+
+    Args:
+        tocs (list): _description_
+        page_idx (int): _description_
+
+    Returns:
+        list: [{"position": int, "text": str}]
+    """
+    # print("base_level", base_level)
+    # for toc in tocs:
+    #     if toc[3]["page"] == page_idx:
+    #         print("-----toc-----")
+    #         pprint.pprint(toc)
+
+    # "text": f"{'#' * level} 📘 {chapter}"
+    # return [{"xref": toc[3]["xref"], "text": f"{'#' * (base_level + toc[0])} 📘 {toc[1]}\n\n"} for toc in tocs if toc[3]["page"] == page_idx]
+    return [{"position": toc[3]["to"].y, "text": f"{'#' * (base_level + toc[0])} 📘 {toc[1]}\n\n"} for toc in tocs if toc[3]["page"] == page_idx]
 
 
-# --------------------------------
-# 3. 主流程：导出 Markdown
-# --------------------------------
-def pymupdf_extract_annots(pdf: Path, md1: Path, base_level: int = 1):
-    doc = fitz.open(pdf)
-    page_chapter_map = build_page_chapter_map(doc)
+def get_page_annots(page: fitz.Page) -> list[dict]:
+    """_summary_
 
-    with open(md1, "w", encoding="utf-8") as md:
-        # md.write("# PDF 高亮与注释（按章节）\n\n")
+    Args:
+        page (fitz.Page): _description_
 
-        last_chapter = None
+    Returns:
+        list[dict]: [{"position": int, "text": str}]
+    """
+    annots = page.annots()
 
-        for page_idx in range(doc.page_count):
-            page = doc[page_idx]
-            annots = page.annots()
-            if not annots:
+    if not annots:
+        return []
+
+    res = []
+    for annot in annots:
+        text: str = ""
+        annot_type = annot.type[1]
+        comment: str = annot.info.get("content", "").strip()
+        # print("-----annot-----")
+        # pprint.pprint(annot.rect)
+
+        # 高亮 / 下划线 / 删除线
+        if annot_type in ("Highlight", "Underline", "StrikeOut"):
+            highlight_text = extract_highlight_text(page, annot)
+            if not highlight_text:
                 continue
 
-            chapter = page_chapter_map[page_idx + 1]
+            highlight_text = highlight_text.replace("\n", "")
+            text += f"> {highlight_text}\n\n"
 
-            # 章节变化时写标题
-            if chapter != last_chapter:
-                # md.write(f"## 📘 {chapter}\n\n")
-                md.write(f"{add_sharp_before_chapter(chapter, base_level)}\n\n")
-                last_chapter = chapter
+            if comment:
+                text += f"💬 **注释**：\n{comment}\n\n"
 
-            for annot in annots:
-                annot_type = annot.type[1]
-                comment = annot.info.get("content", "").strip()
+        # 纯文本注释
+        elif annot_type == "Text":
+            text += f"💬 **注释**：\n{comment}\n\n"
+        elif annot_type == "FreeText":
+            text += f"💬 **悬浮文本框**：\n{comment}\n\n"
 
-                # 高亮 / 下划线 / 删除线
-                if annot_type in ("Highlight", "Underline", "StrikeOut"):
-                    text = extract_highlight_text(page, annot)
-                    if not text:
-                        continue
-
-                    md.write(f"> {text}\n\n")
-
-                    if comment:
-                        md.write(f"💬 **注释**：\n{comment}\n\n")
-
-                # 纯文本注释
-                elif annot_type == "Text":
-                    if comment:
-                        md.write(f"💬 **注释**：\n{comment}\n\n")
-
-    doc.close()
+        # res.append({"xref": annot.xref, "text": text})
+        res.append({"position": annot.rect.y1, "text": text})
+    return res
 
 
-def export_pdf_notes_to_markdown(file_path: Path, base_level: int = 1):
+def extract_notes(pdf: Path, md: Path):
+    doc: fitz.Document = fitz.open(pdf)
+    # outline level, title, page number, link destination
+    # [2, '9.6.私有变量', 9, {'kind': 1, 'page': 8, 'to': Point(41.2, 299.57), 'xref': 3662, 'zoom': 0.0}]
+    tocs = doc.get_toc(False)
+    with open(md, "w", encoding="utf-8") as f:
+        for page_idx in range(doc.page_count):
+            page: fitz.Page = doc[page_idx]
+            tocs_of_page = get_page_tocs(tocs, page_idx)
+            annots_of_page = get_page_annots(page)
+            combined = tocs_of_page + annots_of_page
+            for item in sorted(combined, key=lambda d: d["position"]):
+                f.write(item["text"])
+                # pprint.pprint(item)
+
+
+def export_pdf_notes_to_markdown(file_path: Path):
     """_summary_
 
     Args:
@@ -151,7 +157,7 @@ def export_pdf_notes_to_markdown(file_path: Path, base_level: int = 1):
         if not is_replace:
             md = get_unique_path(md)
 
-    pymupdf_extract_annots(pdf, md, base_level)
+    extract_notes(pdf, md)
 
 
 def main():
@@ -162,21 +168,22 @@ def main():
         files = sys.argv[1:]
     else:
         stop = True
-        print("没有文件。请拖动文件到该脚本上")
+        print("没有文件")
 
-    base_level = 1
     try:
-        base_level = int(input("章节基于几个 # (默认为1)："))
-        base_level = base_level if base_level >= 0 else 1
+        global base_level
+        user_input = int(input("章节基于几个 # (默认为1)："))
+        base_level = user_input if user_input >= 0 else 1
     except Exception:
         pass
 
     for file in files:
         try:
-            export_pdf_notes_to_markdown(Path(file), base_level)
+            export_pdf_notes_to_markdown(Path(file))
         except Exception as e:
             stop = True
             print(e)
+        # export_pdf_notes_to_markdown(Path(file))
 
     if stop:
         input()
