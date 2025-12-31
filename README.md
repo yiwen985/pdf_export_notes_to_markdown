@@ -7,7 +7,7 @@ code from chatgpt.
 ## Installation
 
 ```shell
-pip install pdf_export_notes_to_markdown
+pip install pdf-export-notes-to-markdown
 ```
 
 ## Usage
