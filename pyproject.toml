@@ -3,20 +3,11 @@ name = "pdf-export-notes-to-markdown"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.8"
-dependencies = [
-    "pdfannots",
-    "pymupdf>=1.24.11",
-]
+requires-python = ">=3.10"
+dependencies = ["pymupdf>=1.24.11"]
 
 [project.scripts]
 pdf_export_notes_to_markdown = "pdf_export_notes_to_markdown:main"
-pdf_export_notes_to_markdown1 = "pdf_export_notes_to_markdown1:main"
-
-[tool.setuptools]
-py-modules = ["pdf_export_notes_to_markdown", "pdf_export_notes_to_markdown1"]
 
 [dependency-groups]
-dev = [
-    "ipykernel>=6.29.5",
-]
+dev = ["ipykernel>=6.29.5"]
